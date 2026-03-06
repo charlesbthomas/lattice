@@ -1,0 +1,32 @@
+[package]
+name = "lattice"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "lattice"
+path = "src/main.rs"
+
+[dependencies]
+lattice-core.workspace = true
+lattice-macos.workspace = true
+lattice-config.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSThread"] }
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSMenu",
+    "NSMenuItem",
+    "NSStatusBar",
+    "NSStatusItem",
+    "NSRunningApplication",
+    "NSImage",
+    "NSButton",
+    "NSControl",
+    "NSView",
+    "NSResponder",
+] }

@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lattice-core",
+    "crates/lattice-macos",
+    "crates/lattice-config",
+    "crates/lattice",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+lattice-core = { path = "crates/lattice-core" }
+lattice-macos = { path = "crates/lattice-macos" }
+lattice-config = { path = "crates/lattice-config" }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
