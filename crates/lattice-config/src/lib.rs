@@ -220,6 +220,7 @@ fn parse_command(s: &str) -> Result<Command, ConfigError> {
         m.insert("shrink-vertical", Command::Resize(Axis::Vertical, -1));
         m.insert("cycle-next", Command::CycleWindow(CycleDirection::Next));
         m.insert("cycle-prev", Command::CycleWindow(CycleDirection::Prev));
+        m.insert("toggle-tile", Command::ToggleTile);
         m.insert("reload", Command::Reload);
         m.insert("quit", Command::Quit);
         m

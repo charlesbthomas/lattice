@@ -7,7 +7,7 @@ use core_graphics::geometry::CGRect;
 use thiserror::Error;
 
 use lattice_core::command::{CommandHandler, WindowInfo};
-use lattice_core::grid::{DisplayBounds, ScreenRect};
+use lattice_core::grid::{self, DisplayBounds, Grid, ScreenRect};
 
 use crate::accessibility::{AXElement, AccessibilityError};
 
@@ -71,6 +71,104 @@ impl MacOSPlatform {
             .child_element("AXFocusedWindow")
             .map_err(|_| WindowError::NoFocusedWindow)?;
         Ok(window)
+    }
+
+    /// Snap all visible user windows into a tiled grid layout.
+    ///
+    /// Windows are discovered via CGWindowList and filtered to normal-layer
+    /// (layer == 0) windows with a minimum size. They are assigned tiled
+    /// positions in Z-order (front-most first). Each application's AX windows
+    /// are used so that non-focused windows can be repositioned without
+    /// requiring a focus change.
+    pub fn snap_all_to_grid(&self, grid_cfg: &Grid, bounds: DisplayBounds) -> Result<(), WindowError> {
+        // Collect visible user windows: (pid, in-app-index)
+        // We read the CGWindowList in Z-order (front to back), skip non-user
+        // layers, then for each unique PID enumerate its AX windows in the
+        // same order they appear in the list.
+        let info_ref = unsafe {
+            CGWindowListCopyWindowInfo(
+                K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY | K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS,
+                K_CG_NULL_WINDOW_ID,
+            )
+        };
+        if info_ref.is_null() {
+            return Ok(());
+        }
+
+        let array: CFArray = unsafe { CFArray::wrap_under_create_rule(info_ref.cast()) };
+
+        // Ordered list of (pid, per-app window index) — one entry per user window.
+        let mut window_slots: Vec<(i32, usize)> = Vec::new();
+        // Track how many windows we have seen per PID so far (to assign AX index).
+        let mut pid_counter: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
+
+        for i in 0..array.len() {
+            let Some(dict_ref) = array.get(i) else { continue };
+            let dict: CFDictionary<CFString, CFTypeRef> =
+                unsafe { CFDictionary::wrap_under_get_rule((*dict_ref).cast()) };
+
+            // Only normal (layer 0) windows — skips Dock, menu bar extras, etc.
+            let layer = dict_get_i64(&dict, "kCGWindowLayer").unwrap_or(1);
+            if layer != 0 {
+                continue;
+            }
+
+            let bounds_tuple = dict_get_bounds(&dict);
+            // Skip invisible / minimised-to-Dock stubs.
+            if bounds_tuple.2 < 50.0 || bounds_tuple.3 < 50.0 {
+                continue;
+            }
+
+            let pid = dict_get_i64(&dict, "kCGWindowOwnerPID").unwrap_or(0) as i32;
+            if pid <= 0 {
+                continue;
+            }
+
+            let idx = pid_counter.entry(pid).or_insert(0);
+            window_slots.push((pid, *idx));
+            *idx += 1;
+        }
+
+        let n = window_slots.len();
+        if n == 0 {
+            return Ok(());
+        }
+
+        let layout = grid::tile_layout(n, grid_cfg.cols, grid_cfg.rows);
+
+        // Cache AX windows per PID so we don't re-query for every slot.
+        let mut ax_cache: std::collections::HashMap<i32, Vec<crate::accessibility::AXElement>> =
+            std::collections::HashMap::new();
+
+        for (slot_idx, (pid, app_win_idx)) in window_slots.iter().enumerate() {
+            if slot_idx >= layout.len() {
+                break;
+            }
+            let grid_rect = layout[slot_idx];
+            let screen_rect = match grid_cfg.to_screen_rect(grid_rect, bounds) {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!("tile layout rect invalid: {e}");
+                    continue;
+                }
+            };
+
+            let ax_windows = ax_cache.entry(*pid).or_insert_with(|| {
+                let app = crate::accessibility::AXElement::application(*pid);
+                app.attribute_array("AXWindows").unwrap_or_default()
+            });
+
+            if let Some(win) = ax_windows.get(*app_win_idx) {
+                if let Err(e) = win.set_position(screen_rect.x, screen_rect.y) {
+                    tracing::debug!(pid, app_win_idx, "set_position failed: {e}");
+                }
+                if let Err(e) = win.set_size(screen_rect.width, screen_rect.height) {
+                    tracing::debug!(pid, app_win_idx, "set_size failed: {e}");
+                }
+            }
+        }
+
+        Ok(())
     }
 
     /// Set the focused window's position and size.

@@ -36,6 +36,9 @@ lattice.bind("ctrl+l", "focus-right")
 lattice.bind("n", "cycle-next")
 lattice.bind("p", "cycle-prev")
 
+-- Tile mode: snap all windows into a tiled layout (toggle)
+lattice.bind("t", "toggle-tile")
+
 -- Meta
 lattice.bind("r", "reload")
 lattice.bind("q", "quit")

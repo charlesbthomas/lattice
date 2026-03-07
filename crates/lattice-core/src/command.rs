@@ -38,6 +38,8 @@ pub enum Command {
     FocusDirection(Direction),
     /// Cycle focus to the next or previous window.
     CycleWindow(CycleDirection),
+    /// Toggle tile mode — snap all visible windows into a tiled grid layout.
+    ToggleTile,
     /// Hot-reload the configuration.
     Reload,
     /// Quit the daemon.

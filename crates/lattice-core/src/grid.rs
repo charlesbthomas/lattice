@@ -105,6 +105,65 @@ impl Grid {
     }
 }
 
+/// Compute a tiled layout for `n` windows on a grid of `cols` × `rows`.
+///
+/// Returns grid rects in assignment order: primary (largest) slot first, then
+/// secondary slots left-to-right, top-to-bottom. Uses a master-stack layout:
+///
+/// - 1 window  → full screen
+/// - 2 windows → left / right halves
+/// - 3 windows → left half, top-right quarter, bottom-right quarter
+/// - 4 windows → four equal quadrants
+/// - n > 4     → left half (master) + right column split evenly among the rest
+///
+/// Returns an empty vec when `n == 0`.
+pub fn tile_layout(n: usize, cols: u8, rows: u8) -> Vec<GridRect> {
+    if n == 0 || cols == 0 || rows == 0 {
+        return vec![];
+    }
+
+    let half_cols = cols / 2;
+    let right_cols = cols - half_cols;
+    let half_rows = rows / 2;
+    let bot_rows = rows - half_rows;
+
+    match n {
+        1 => vec![GridRect::new(0, 0, cols, rows)],
+        2 => vec![
+            GridRect::new(0, 0, half_cols, rows),
+            GridRect::new(half_cols, 0, right_cols, rows),
+        ],
+        3 => vec![
+            GridRect::new(0, 0, half_cols, rows),
+            GridRect::new(half_cols, 0, right_cols, half_rows),
+            GridRect::new(half_cols, half_rows, right_cols, bot_rows),
+        ],
+        4 => vec![
+            GridRect::new(0, 0, half_cols, half_rows),
+            GridRect::new(half_cols, 0, right_cols, half_rows),
+            GridRect::new(0, half_rows, half_cols, bot_rows),
+            GridRect::new(half_cols, half_rows, right_cols, bot_rows),
+        ],
+        n => {
+            // Master-stack: primary window on left, remaining stack on right.
+            let stack = n - 1;
+            let mut rects = Vec::with_capacity(n);
+            rects.push(GridRect::new(0, 0, half_cols, rows));
+            let base_h = (rows / stack as u8).max(1);
+            for i in 0..stack {
+                let row = (i as u8).saturating_mul(base_h);
+                let height = if i == stack - 1 {
+                    rows.saturating_sub(row).max(1)
+                } else {
+                    base_h
+                };
+                rects.push(GridRect::new(half_cols, row, right_cols, height));
+            }
+            rects
+        }
+    }
+}
+
 /// Named preset positions on a 12-column grid.
 pub mod presets {
     use super::GridRect;

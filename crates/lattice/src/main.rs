@@ -1,6 +1,8 @@
 mod menubar;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
@@ -94,12 +96,50 @@ fn main() {
     let grid = config.grid.clone();
     let display_bounds = MacOSPlatform::display_bounds();
 
+    // Tile mode state — shared between the command processor and the
+    // enforcement thread.
+    let tile_mode = Arc::new(AtomicBool::new(false));
+
+    // Enforcement thread: when tile mode is active, re-snap every second
+    // whenever the visible window count changes (catches newly opened windows).
+    {
+        let tile_flag = Arc::clone(&tile_mode);
+        let enforce_platform = MacOSPlatform::new();
+        let enforce_grid = grid.clone();
+        std::thread::spawn(move || {
+            let mut last_count: usize = 0;
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                if !tile_flag.load(Ordering::Relaxed) {
+                    last_count = 0;
+                    continue;
+                }
+                // Count visible user windows; re-tile only when the set changes.
+                if let Ok(windows) = enforce_platform.list_windows() {
+                    let count = windows
+                        .iter()
+                        .filter(|w| w.frame.width >= 50.0 && w.frame.height >= 50.0)
+                        .count();
+                    if count != last_count {
+                        last_count = count;
+                        tracing::debug!(count, "tile mode: window count changed, re-tiling");
+                        if let Err(e) =
+                            enforce_platform.snap_all_to_grid(&enforce_grid, display_bounds)
+                        {
+                            tracing::warn!("tile mode re-snap failed: {e}");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     // Start command processing thread
     std::thread::spawn(move || {
         tracing::info!("command processor started");
         for cmd in cmd_rx {
             tracing::debug!(?cmd, "executing command");
-            execute_command(&cmd, &platform, &grid, display_bounds);
+            execute_command(&cmd, &platform, &grid, display_bounds, &tile_mode);
         }
     });
 
@@ -133,6 +173,7 @@ fn execute_command(
     platform: &MacOSPlatform,
     grid: &lattice_core::grid::Grid,
     bounds: lattice_core::grid::DisplayBounds,
+    tile_mode: &Arc<AtomicBool>,
 ) {
     match cmd {
         Command::SnapToGrid(rect) => {
@@ -207,6 +248,16 @@ fn execute_command(
         Command::CycleWindow(_dir) => {
             // TODO: cycle through windows
             tracing::debug!("cycle window not yet implemented");
+        }
+        Command::ToggleTile => {
+            let was_on = tile_mode.fetch_xor(true, Ordering::Relaxed);
+            let now_on = !was_on;
+            tracing::info!("tile mode {}", if now_on { "enabled" } else { "disabled" });
+            if now_on {
+                if let Err(e) = platform.snap_all_to_grid(grid, bounds) {
+                    tracing::warn!("tile mode initial snap failed: {e}");
+                }
+            }
         }
         Command::Reload => {
             tracing::info!("config reload requested");

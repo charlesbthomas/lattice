@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 
-use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
+use core_foundation::array::CFArray;
+use core_foundation::base::{CFRetain, CFRelease, CFTypeRef, TCFType};
 use core_foundation::string::CFString;
 use core_graphics::geometry::{CGPoint, CGSize};
 use thiserror::Error;
@@ -211,6 +212,34 @@ impl AXElement {
         let result = self.set_attribute_raw("AXSize", value);
         unsafe { CFRelease(value) };
         result
+    }
+
+    /// Get an array attribute as a `Vec` of child `AXElement`s (e.g. `AXWindows`).
+    ///
+    /// Each returned element is retained independently and will be released when
+    /// it drops. Returns an empty vec if the attribute is missing or empty.
+    pub fn attribute_array(&self, name: &str) -> Result<Vec<AXElement>, AccessibilityError> {
+        let value = self.attribute_raw(name)?;
+        if value.is_null() {
+            unsafe { CFRelease(value) };
+            return Ok(vec![]);
+        }
+        // CopyAttributeValue follows the Create Rule — we own `value`.
+        let array: CFArray<CFTypeRef> =
+            unsafe { CFArray::wrap_under_create_rule(value.cast()) };
+        let mut elements = Vec::with_capacity(array.len() as usize);
+        for i in 0..array.len() {
+            let Some(item) = array.get(i) else { continue };
+            let raw: *const c_void = (*item).cast();
+            if raw.is_null() {
+                continue;
+            }
+            // The item ref is a Get-rule (owned by the array). Retain so the
+            // element stays alive after `array` drops at the end of this scope.
+            unsafe { CFRetain(raw.cast()) };
+            elements.push(AXElement { raw });
+        }
+        Ok(elements)
     }
 
     /// Get a string attribute value.
